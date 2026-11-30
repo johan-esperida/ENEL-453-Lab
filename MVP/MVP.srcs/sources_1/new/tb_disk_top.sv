@@ -66,6 +66,7 @@ module tb_disk_top;
     logic [15:0]         led;
     logic                CA, CB, CC, CD, CE, CF, CG, DP;
     logic                AN1, AN2, AN3, AN4;
+    logic                sel_sw = 0;
     int                  errors           = 0;
 
     disk_top #(
@@ -74,6 +75,7 @@ module tb_disk_top;
         .PWM_FREQ(1_000),
         .DEBOUNCE_MS(5)
     ) DUT (
+        .sel_sw(sel_sw),
         .clk(clk),
         .reset_button(reset_button),
         .step_up_button(step_up_button),
@@ -155,14 +157,14 @@ module tb_disk_top;
 
     task automatic check_settled(int target, string what);
         int position, degrees, shown;
-        position = DUT.position;
+        position = DUT.CONTROLS.position;
         degrees  = ((position % COUNTS_PER_REV + COUNTS_PER_REV) % COUNTS_PER_REV)
                    * 360 / COUNTS_PER_REV;
-        shown    = DUT.degrees_bcd[11:8] * 100 + DUT.degrees_bcd[7:4] * 10
-                 + DUT.degrees_bcd[3:0];
-        if (DUT.setpoint !== POSITION_WIDTH'(target)) begin
+        shown    = DUT.DISPLAY.disp_value_bcd[11:8] * 100 + DUT.DISPLAY.disp_value_bcd[7:4] * 10
+                 + DUT.DISPLAY.disp_value_bcd[3:0];
+        if (DUT.CONTROLS.setpoint !== POSITION_WIDTH'(target)) begin
             errors++;
-            $display("FAIL %s: setpoint = %0d, expected %0d", what, DUT.setpoint, target);
+            $display("FAIL %s: setpoint = %0d, expected %0d", what, DUT.CONTROLS.setpoint, target);
         end
         if (position < target - TOLERANCE || position > target + TOLERANCE) begin
             errors++;
@@ -174,16 +176,38 @@ module tb_disk_top;
             $display("FAIL %s: display shows %0d, expected %0d degrees", what, shown, degrees);
         end
         $display("%-16s setpoint %5d  position %5d  display %04h deg",
-                 what, target, position, DUT.degrees_bcd);
+                 what, target, position, DUT.DISPLAY.disp_value_bcd);
     endtask
-
+    
+    task automatic count_check(int target, string what);
+        int position, counter, shown;
+        position = DUT.CONTROLS.position;
+        counter  = ((position % COUNTS_PER_REV + COUNTS_PER_REV) % COUNTS_PER_REV);
+        shown    = DUT.DISPLAY.disp_value_bcd[15:12] * 1000 + DUT.DISPLAY.disp_value_bcd[11:8] * 100 + DUT.DISPLAY.disp_value_bcd[7:4] * 10
+                 + DUT.DISPLAY.disp_value_bcd[3:0];
+        if (DUT.CONTROLS.setpoint !== POSITION_WIDTH'(target)) begin
+            errors++;
+            $display("FAIL %s: setpoint = %0d, expected %0d", what, DUT.CONTROLS.setpoint, target);
+        end
+        if (position < target - TOLERANCE || position > target + TOLERANCE) begin
+            errors++;
+            $display("FAIL %s: position = %0d, expected %0d +/- %0d",
+                     what, position, target, TOLERANCE);
+        end
+        if (shown != counter) begin
+            errors++;
+            $display("FAIL %s: display shows %0d, expected %0d", what, shown, counter);
+        end
+        $display("%-16s setpoint %5d  position %5d  display %04h",
+                 what, target, position, DUT.DISPLAY.disp_value_bcd);
+    endtask
     //--------------------------------------------------------------------------
     // Overshoot: the largest position reached after the +90 deg step.
     localparam int MAX_OVERSHOOT = 20;    // counts (3.5 deg)
     int peak_position = 0;
 
     always @(posedge clk)
-        if (DUT.position > peak_position) peak_position = DUT.position;
+        if (DUT.CONTROLS.position > peak_position) peak_position = DUT.CONTROLS.position;
 
     //--------------------------------------------------------------------------
     // Display blanking: the leftmost digit (AN4, active low) must never turn on.
@@ -194,7 +218,7 @@ module tb_disk_top;
     int an4_errors = 0;
 
     always @(posedge clk)
-        if (!reset_button && AN4 === 1'b0 && an4_errors == 0) begin
+        if (!reset_button && AN4 === 1'b0 && an4_errors == 0 && sel_sw === 1'b0) begin
             an4_errors++;
             $display("FAIL blanking: AN4 turned on at %t", $time);
         end
@@ -207,7 +231,7 @@ module tb_disk_top;
         reset_button = 0;
         wait_seconds(0.1);
         check_settled(0, "after reset");
-
+       
         if (led[3:0] !== KP_WIDTH'(KP) || led[15] !== 1'b1) begin
             errors++;
             $display("FAIL LEDs: Kp = %b, armed = %b", led[3:0], led[15]);
@@ -224,11 +248,20 @@ module tb_disk_top;
             $display("FAIL +90 deg: overshoot %0d counts, more than %0d",
                      peak_position - COUNTS_PER_REV / 4, MAX_OVERSHOOT);
         end
-
+        
         press_down();
         press_down();
         wait_seconds(1.5);
         check_settled(-(COUNTS_PER_REV / 4), "-90 deg");
+        
+        sel_sw = 1;
+        wait_seconds(1.5);
+        count_check(-(COUNTS_PER_REV / 4), "-512 count");
+        
+        press_up();
+        press_up();
+        wait_seconds(1.5);
+        count_check((COUNTS_PER_REV / 4), "512 count");
 
         // Disarmed: the motor must stay off even with a large error.
         arm_switch = 0;

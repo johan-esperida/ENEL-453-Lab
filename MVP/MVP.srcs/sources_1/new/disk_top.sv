@@ -168,219 +168,110 @@ module disk_top
     // Inputs: synchronize the switches, encoder and reset button; debounce the
     // step buttons.
     //--------------------------------------------------------------------------
-
-    // Reset button. The synchronizer has no reset of its own, so it can
-    // synchronize the reset button itself.
-    synchronizer #(
-        .WIDTH(1)
-    ) RESET_SYNC (
-        .clk(clk),                    // system clock
-        .d(reset_button),             // btnC, asynchronous
-        .q(reset)                     // synchronized reset for the whole design
-    );
-
-    // Encoder channel A.
-    synchronizer #(
-        .WIDTH(1)
-    ) ENCODER_A_SYNC (
-        .clk(clk),                    // system clock
-        .d(ch_a),                     // encoder channel A, from Pmod JB1
-        .q(encoder_a)                 // synchronized channel A
-    );
-
-    // Encoder channel B.
-    synchronizer #(
-        .WIDTH(1)
-    ) ENCODER_B_SYNC (
-        .clk(clk),                    // system clock
-        .d(ch_b),                     // encoder channel B, from Pmod JB2
-        .q(encoder_b)                 // synchronized channel B
-    );
-
-    // Gain switches, all four bits in one synchronizer.
-    synchronizer #(
-        .WIDTH(KP_WIDTH)               // 4 switches
-    ) KP_SYNC (
-        .clk(clk),                    // system clock
-        .d(kp_switches),              // sw[3:0]
-        .q(kp)                        // synchronized gain, 0 to 15
-    );
-
-    // Arm switch.
-    synchronizer #(
-        .WIDTH(1)
-    ) ARM_SYNC (
-        .clk(clk),                    // system clock
-        .d(arm_switch),               // sw[15]
-        .q(arm)                       // synchronized: 1 = motor allowed to run
+    
+    inputs #(
+        .CLK_FREQ(CLK_FREQ),
+        .DEBOUNCE_MS(DEBOUNCE_MS),
+        .KP_WIDTH(KP_WIDTH)
+    ) INPUTS (
+        .clk(clk),
+        .reset_button(reset_button),
+        .step_up_button(step_up_button),
+        .step_down_button(step_down_button),
+        .kp_switches(kp_switches),
+        .arm_switch(arm_switch),
+        .ch_a(ch_a),
+        .ch_b(ch_b),
+        .sel_sw(sel_sw),
+        .reset(reset),
+        .step_up(step_up),
+        .step_down(step_down),
+        .kp(kp),
+        .arm(arm),
+        .encoder_a(encoder_a),
+        .encoder_b(encoder_b),
+        .sync_mode(sync_mode)
     );
     
-    synchronizer #(
-        .WIDTH(KP_WIDTH)              
-    ) SEL_SYNC (
-        .clk(clk),                    
-        .d(sel_sw),           
-        .q(sync_mode)                 
-    );
-
-    // Step-up button (btnR).
-    debounce #(
-        .CLK_FREQ(CLK_FREQ),          // system clock frequency, Hz
-        .STABLE_TIME_MS(DEBOUNCE_MS)  // button must be steady this long
-    ) STEP_UP_DEBOUNCE (
-        .clk(clk),                    // system clock
-        .reset(reset),                // synchronous reset
-        .button(step_up_button),      // raw btnR
-        .result(step_up)              // debounced: 1 while held
-    );
-
-    // Step-down button (btnL).
-    debounce #(
-        .CLK_FREQ(CLK_FREQ),          // system clock frequency, Hz
-        .STABLE_TIME_MS(DEBOUNCE_MS)  // button must be steady this long
-    ) STEP_DOWN_DEBOUNCE (
-        .clk(clk),                    // system clock
-        .reset(reset),                // synchronous reset
-        .button(step_down_button),    // raw btnL
-        .result(step_down)            // debounced: 1 while held
-    );
-
-    selector SELECTOR(
-        .mode(sync_mode),
-        .raw_value(position[10:0]),
-        .angle(degrees),
-        .value(disp_value)
-    );
+    
+    
 
     //--------------------------------------------------------------------------
     // Clock-enable pulses
     //--------------------------------------------------------------------------
-
-    // 100 Hz pulse: tells the controller when to take a sample.
-    downcounter #(
-        .PERIOD(CTRL_PERIOD)          // 1,000,000 cycles = 10 ms
-    ) CONTROL_TICK_GEN (
-        .clk(clk),                    // system clock
-        .reset(reset),                // synchronous reset
-        .enable(1'b1),                // always counting
-        .zero(control_tick)           // one-cycle pulse every 10 ms
+    clock_en #(
+        .CLK_FREQ(CLK_FREQ),
+        .CTRL_FREQ(CTRL_FREQ),
+        .PWM_FREQ(PWM_FREQ)
+    ) CLOCK_EN (
+        .clk(clk),
+        .reset(reset),
+        .control_tick(control_tick),
+        .pwm_tick(pwm_tick)
     );
-
-    // 2.56 MHz pulse: steps the PWM counter (255 steps = one 10 kHz period).
-    downcounter #(
-        .PERIOD(PWM_TICK_PERIOD)      // 39 cycles = 390 ns
-    ) PWM_TICK_GEN (
-        .clk(clk),                    // system clock
-        .reset(reset),                // synchronous reset
-        .enable(1'b1),                // always counting
-        .zero(pwm_tick)               // one-cycle pulse every 39 cycles
-    );
+    
+    
 
     //--------------------------------------------------------------------------
     // The control loop: measure, compare, drive
     //--------------------------------------------------------------------------
-
-    // Measure: encoder channels -> position in counts.
-    quad_decoder QUAD_DECODER (
-        .clk(clk),                    // system clock
-        .reset(reset),                // synchronous reset: position = 0
-        .a(encoder_a),                // synchronized channel A
-        .b(encoder_b),                // synchronized channel B
-        .position(position)           // signed position, counts
+    
+    
+    controls #(
+        .POSITION_WIDTH(POSITION_WIDTH),
+        .KP_WIDTH(KP_WIDTH),
+        .COMMAND_WIDTH(COMMAND_WIDTH),
+        .COMMAND_MAX(COMMAND_MAX)
+    ) CONTROLS (
+        .clk(clk),
+        .reset(reset),
+        .encoder_a(encoder_a),
+        .encoder_b(encoder_b),
+        .step_up(step_up),
+        .step_down(step_down),
+        .control_tick(control_tick),
+        .pwm_tick(pwm_tick),
+        .arm(arm),
+        .kp(kp),
+        .position(position),
+        .setpoint(setpoint),
+        .command(command),
+        .motor_en(motor_en),
+        .motor_in1(motor_in1),
+        .motor_in2(motor_in2)
     );
-
-    // Setpoint: +/-90 degrees per button press.
-    setpoint_control SETPOINT_CONTROL (
-        .clk(clk),                    // system clock
-        .reset(reset),                // synchronous reset: setpoint = 0
-        .step_up(step_up),            // debounced btnR
-        .step_down(step_down),        // debounced btnL
-        .setpoint(setpoint)           // desired position, counts
-    );
-
-    // Compare: command = Kp x (setpoint - position), limited to +/-255.
-    // p_controller knows nothing about the disk (it is written to be reused
-    // unchanged, for example inside a PI controller), so the disk's sizes and
-    // limits are given to it here, as parameters.
-    p_controller #(
-        .IN_WIDTH(POSITION_WIDTH),    // setpoint and position: 16 bits
-        .KP_WIDTH(KP_WIDTH),          // kp: 4 bits, 0 to 15
-        .FRAC_BITS(0),                // Kp is a whole number
-        .OUT_WIDTH(COMMAND_WIDTH),    // command: 9 bits
-        .OUT_MAX(COMMAND_MAX),        // +255: full power forward
-        .OUT_MIN(-COMMAND_MAX)        // -255: full power reverse
-    ) P_CONTROLLER (
-        .clk(clk),                    // system clock
-        .reset(reset),                // synchronous reset: command = 0
-        .sample_tick(control_tick),   // update 100 times per second
-        .reference(setpoint),         // desired position, counts
-        .measured(position),          // measured position, counts
-        .kp(kp),                      // gain from sw[3:0]
-        .error(),                     // setpoint - position: not needed here
-        .p_action(command)            // -255 (full reverse) to +255 (full forward)
-    );
-
-    // Drive: command -> L298N direction and PWM signals.
-    motor_drive MOTOR_DRIVE (
-        .clk(clk),                    // system clock
-        .reset(reset),                // synchronous reset: motor off
-        .arm(arm),                    // sw[15]: 0 forces the motor off
-        .pwm_tick(pwm_tick),          // sets the PWM frequency
-        .command(command),            // signed motor command
-        .motor_en(motor_en),          // to L298N ENB (PWM)
-        .motor_in1(motor_in1),        // to L298N IN3 (forward)
-        .motor_in2(motor_in2)         // to L298N IN4 (reverse)
-    );
-
+    
+    
     //--------------------------------------------------------------------------
     // Display: position -> degrees -> BCD digits -> 7-segment display
     //--------------------------------------------------------------------------
-
-    position_to_degrees POSITION_TO_DEGREES (
-        .position(position),          // signed position, counts
-        .degrees(degrees)             // angle within one revolution, 0 to 359
-    );
-
-    bin_to_bcd BIN_TO_BCD (
-        .clk(clk),                    // system clock
-        .reset(reset),                // synchronous reset
-        .bin_in(disp_value),        // 9-bit angle, zero-extended to 16 bits
-        .bcd_out(disp_value_bcd)         // four BCD digits, e.g. 0359
-    );
-
-    seven_segment_display_subsystem SEVEN_SEGMENT_DISPLAY (
-        .clk(clk),                    // system clock
-        .reset(reset),                // synchronous reset
-        .digit1(disp_value_bcd[3:0]),    // ones of degrees (rightmost digit)
-        .digit2(disp_value_bcd[7:4]),    // tens of degrees
-        .digit3(disp_value_bcd[11:8]),   // hundreds of degrees
-        .digit4(disp_value_bcd[15:12]),  // thousands: always 0, blanked (leftmost)
-        .decimal_point(4'b0000),      // no decimal points
-        .digit_blank({~sync_mode, 3'b000}),        // leftmost digit dark: shows " 090"
-        .CA(CA),                      // segment outputs (active low)
+    
+    
+    display #(
+        .DEGREES_WIDTH(DEGREES_WIDTH)
+    ) DISPLAY (
+        .clk(clk),
+        .reset(reset),
+        .sync_mode(sync_mode),
+        .position(position),
+        .CA(CA),
         .CB(CB),
         .CC(CC),
         .CD(CD),
         .CE(CE),
         .CF(CF),
         .CG(CG),
-        .DP(DP),                      // decimal point output (active low)
-        .AN1(AN1),                    // anode outputs (active low)
+        .DP(DP),
+        .AN1(AN1),
         .AN2(AN2),
         .AN3(AN3),
         .AN4(AN4)
     );
-
+    
+    
     //--------------------------------------------------------------------------
     // LEDs: status at a glance
     //--------------------------------------------------------------------------
-    assign led[3:0]   = kp;           // gain Kp, in binary
-    assign led[7:4]   = 4'b0000;      // unused
-    assign led[8]     = encoder_a;    // encoder channel A (flickers when turning)
-    assign led[9]     = encoder_b;    // encoder channel B (flickers when turning)
-    assign led[12:10] = 3'b000;       // unused
-    assign led[13]    = motor_in2;    // motor driving in reverse
-    assign led[14]    = motor_in1;    // motor driving forward
-    assign led[15]    = arm;          // motor armed
+    led_control LEDS (.*);
 
 endmodule
